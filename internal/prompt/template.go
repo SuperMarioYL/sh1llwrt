@@ -39,6 +39,12 @@ var (
 	cmdRe     = regexp.MustCompile(`(?s)<cmd>(.*?)</cmd>`)
 	safeRe    = regexp.MustCompile(`(?si)<safe>(.*?)</safe>`)
 	explainRe = regexp.MustCompile(`(?s)<explain>(.*?)</explain>`)
+
+	// partialTagSuffixRe matches the tail of a tag the token cap cut off
+	// ("<sa", "</cm"). Only a tail of this shape is trimmed from an unclosed
+	// <cmd> line; a literal "<" from shell redirection or a quoted comparison
+	// must survive.
+	partialTagSuffixRe = regexp.MustCompile(`</?[A-Za-z]{1,6}$`)
 )
 
 // BuildPrompt assembles the shell-scoped few-shot prompt for an AskRequest.
@@ -108,10 +114,10 @@ func ParseReply(raw string) (AskReply, error) {
 	// Fallback 1: an opened <cmd> whose closing tag never arrived. The 96-token
 	// generation cap cuts replies mid-line, and the command before the cut is
 	// still the answer — dropping it made the ?-alias silently insert nothing.
-	// Fallback 2: no <cmd> tag at all → take the first non-empty, non-tag line
-	// that looks like a command (starts with a word char and contains a space or
-	// path separator). This recovers the many cases where a small model just
-	// emits the bare command.
+	// Fallback 2: no <cmd> tag at all → take the first line that reads like a
+	// shell command (a command-word first token plus a shell-like signal).
+	// Prose preamble lines ("Here is the command:") are skipped so they cannot
+	// beat the real command that follows.
 	if reply.Command == "" {
 		reply.Command = unclosedCmdTag(raw)
 	}
@@ -267,7 +273,9 @@ func requestBlock(req AskRequest, globs []string) string {
 
 // unclosedCmdTag recovers the command from a <cmd> tag whose closing tag never
 // arrived. Only the tag's own line is used, because a truncated reply stops
-// mid-line; a partially emitted trailing tag ("<sa", "</cm") is stripped.
+// mid-line; a trailing partial tag ("<sa", "</cm") is stripped only when it is
+// tag-shaped, so shell input redirects ("sort < input.txt") and quoted
+// comparisons ("echo 'a < b'") are preserved.
 func unclosedCmdTag(raw string) string {
 	i := strings.LastIndex(raw, "<cmd>")
 	if i < 0 {
@@ -278,7 +286,7 @@ func unclosedCmdTag(raw string) string {
 		rest = rest[:nl]
 	}
 	rest = strings.TrimSpace(stripFences(rest))
-	if j := strings.LastIndex(rest, "<"); j >= 0 && !strings.Contains(rest[j:], ">") {
+	if j := strings.LastIndex(rest, "<"); j >= 0 && partialTagSuffixRe.MatchString(rest[j:]) {
 		rest = strings.TrimSpace(rest[:j])
 	}
 	if rest == "" || !firstTokenIsCommandWord(rest) {
@@ -309,11 +317,11 @@ func firstCommandLine(raw string) string {
 			return l
 		}
 	}
-	// Last resort: the whole blob — but only a single line that reads as one
-	// command word. Prose or a multi-line blob is not a command; returning ""
+	// Last resort: the whole blob — but only a single line that reads as a
+	// command. Prose or a multi-line blob is not a command; returning ""
 	// surfaces the honest "no command found" error instead of inserting junk.
 	blob := strings.TrimSpace(stripFences(raw))
-	if !strings.Contains(blob, "\n") && firstTokenIsCommandWord(blob) {
+	if !strings.Contains(blob, "\n") && isBareCommand(blob) {
 		return blob
 	}
 	return ""
@@ -329,6 +337,44 @@ func stripAnswerLabel(s string) string {
 		s = strings.TrimSpace(s[len("Answer:"):])
 	}
 	return s
+}
+
+// knownCommands is a conservative list of command words that let a multi-word
+// tagless line count as a command on the strength of its first token alone
+// ("cat notes.md"). It is only used by the no-tag fallback; a line whose first
+// token is a command word plus plain arguments reads as a command.
+var knownCommands = map[string]bool{
+	"ls": true, "pwd": true, "cd": true, "cat": true, "head": true, "tail": true,
+	"less": true, "grep": true, "egrep": true, "fgrep": true, "rg": true, "find": true,
+	"xargs": true, "sort": true, "uniq": true, "cut": true, "tr": true, "sed": true,
+	"awk": true, "wc": true, "tee": true, "echo": true, "printf": true, "touch": true,
+	"rm": true, "rmdir": true, "cp": true, "mv": true, "ln": true, "mkdir": true,
+	"chmod": true, "chown": true, "chgrp": true, "df": true, "du": true, "stat": true,
+	"file": true, "tar": true, "gzip": true, "gunzip": true, "bzip2": true, "xz": true,
+	"unzip": true, "zip": true, "curl": true, "wget": true, "ssh": true, "scp": true,
+	"rsync": true, "git": true, "gh": true, "docker": true, "podman": true,
+	"kubectl": true, "helm": true, "make": true, "cmake": true, "go": true,
+	"python": true, "python3": true, "pip": true, "pip3": true, "node": true,
+	"npm": true, "npx": true, "bun": true, "deno": true, "rustc": true, "cargo": true,
+	"java": true, "javac": true, "mvn": true, "gradle": true, "ruby": true, "gem": true,
+	"php": true, "composer": true, "ffmpeg": true, "ffprobe": true, "magick": true,
+	"convert": true, "identify": true, "jq": true, "yq": true, "env": true,
+	"export": true, "source": true, "set": true, "unset": true, "which": true,
+	"where": true, "type": true, "alias": true, "history": true, "ps": true,
+	"top": true, "kill": true, "pkill": true, "killall": true, "lsof": true,
+	"netstat": true, "ss": true, "ping": true, "dig": true, "nslookup": true,
+	"host": true, "systemctl": true, "service": true, "journalctl": true,
+	"launchctl": true, "brew": true, "apt": true, "apt-get": true, "yum": true,
+	"dnf": true, "pacman": true, "apk": true, "nvim": true, "vim": true,
+	"nano": true, "code": true, "open": true, "pbcopy": true, "pbpaste": true,
+	"date": true, "sleep": true, "watch": true, "tmux": true, "screen": true,
+	"test": true, "true": true, "false": true, "read": true, "trap": true,
+	"eval": true, "exec": true, "sudo": true, "doas": true, "mktemp": true,
+	"base64": true, "md5sum": true, "shasum": true, "sha256sum": true,
+	"openssl": true, "gpg": true, "sqlite3": true, "mysql": true, "psql": true,
+	"redis-cli": true, "mongosh": true, "dotnet": true, "swift": true,
+	"xcodebuild": true, "man": true, "diff": true, "patch": true, "tree": true,
+	"mount": true, "umount": true, "diskutil": true, "defaults": true,
 }
 
 // firstTokenIsCommandWord reports whether the first whitespace-delimited
@@ -355,13 +401,63 @@ func firstTokenIsCommandWord(s string) bool {
 	return !strings.ContainsAny(token, "!?,;:'\"()<>|&*`\\")
 }
 
-func isCommandLike(s string) bool {
-	if !firstTokenIsCommandWord(s) {
+// splitFirstToken splits s at its first whitespace run, returning the first
+// token and the trimmed remainder.
+func splitFirstToken(s string) (first, rest string) {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexAny(s, " \t"); i >= 0 {
+		return s[:i], strings.TrimSpace(s[i+1:])
+	}
+	return s, ""
+}
+
+// looksLikePath reports whether a first token is an executable path rather
+// than a word: it carries a slash or starts with a relative marker.
+func looksLikePath(token string) bool {
+	return strings.Contains(token, "/") || strings.HasPrefix(token, ".") || strings.HasPrefix(token, "~")
+}
+
+// hasShellSignal reports whether the arguments carry shell syntax: a path
+// separator, quote, redirect, shell operator, or a -flag. Plain English prose
+// ("Run the following command") has none of these.
+func hasShellSignal(rest string) bool {
+	if strings.ContainsAny(rest, "/'\"<>|&;`") || strings.Contains(rest, "$(") {
+		return true
+	}
+	for _, tok := range strings.Fields(rest) {
+		if len(tok) > 1 && tok[0] == '-' {
+			return true
+		}
+	}
+	return false
+}
+
+// isBareCommand reports whether a single line reads as a shell command: a
+// command-word first token and, when more words follow, a shell-like signal
+// (known command word, executable path, or shell syntax). Prose labels ending
+// in ":" are never commands.
+func isBareCommand(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.HasSuffix(s, ":") || !firstTokenIsCommandWord(s) {
 		return false
 	}
-	// The scan path wants a full command line (the one-word case is handled
-	// by the gated last resort), so require a space or path separator.
-	return strings.ContainsAny(s, " \t/") || strings.HasSuffix(s, ".sh")
+	first, rest := splitFirstToken(s)
+	if rest == "" {
+		return true
+	}
+	return knownCommands[first] || looksLikePath(first) || hasShellSignal(rest)
+}
+
+// isCommandLike reports whether a line from the tagless fallback scans as a
+// multi-word command. Single-word bare commands are handled by the gated last
+// resort, so this requires a remainder.
+func isCommandLike(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.HasSuffix(s, ":") {
+		return false
+	}
+	_, rest := splitFirstToken(s)
+	return rest != "" && isBareCommand(s)
 }
 
 func stripFences(s string) string {
@@ -435,10 +531,12 @@ func gitDestroysState(tokens []string) bool {
 }
 
 // hasTruncatingRedirect reports whether the command contains a single ">" that
-// truncates a file. Quoted text, append (">>"), descriptor dup (">&"), escaped
-// characters, and /dev/null targets (the conventional way to silence stderr)
-// do not truncate anything; every other ">" does, regardless of whether some
-// unrelated ">>" appears later in the command.
+// truncates a file. Quoted text, append (">>"), descriptor duplication
+// (">&N", ">&-", ">&/dev/null"), escaped characters, and /dev/null targets (the
+// conventional way to silence stderr) do not truncate anything; every other
+// ">" does, including ">& filename" (which redirects both streams and
+// truncates the file in bash and zsh), regardless of whether some unrelated
+// ">>" appears later in the command.
 func hasTruncatingRedirect(s string) bool {
 	var quote byte
 	for i := 0; i < len(s); i++ {
@@ -459,9 +557,16 @@ func hasTruncatingRedirect(s string) bool {
 		case '\'', '"':
 			quote = c
 		case '>':
-			if i+1 < len(s) && (s[i+1] == '>' || s[i+1] == '&') {
+			if i+1 < len(s) && s[i+1] == '>' {
 				i++
 				continue
+			}
+			if i+1 < len(s) && s[i+1] == '&' {
+				if descriptorDupSuffix(s[i+2:]) {
+					i++
+					continue
+				}
+				return true
 			}
 			if redirectTarget(s[i+1:]) == "/dev/null" {
 				continue
@@ -470,6 +575,25 @@ func hasTruncatingRedirect(s string) bool {
 		}
 	}
 	return false
+}
+
+// descriptorDupSuffix reports whether the text right after ">&" is a file
+// descriptor (a digit run), "-", or "/dev/null". Anything else — ">& notes.md"
+// — redirects both streams to a file and truncates it.
+func descriptorDupSuffix(rest string) bool {
+	target := redirectTarget(rest)
+	if target == "-" || target == "/dev/null" {
+		return true
+	}
+	if target == "" {
+		return false
+	}
+	for i := 0; i < len(target); i++ {
+		if target[i] < '0' || target[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // redirectTarget returns the filename a ">" redirect writes to: the next token,

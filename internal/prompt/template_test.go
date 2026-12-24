@@ -216,6 +216,10 @@ func TestIsDestructiveRedirectStructure(t *testing.T) {
 		// Harmless: descriptor dup, stderr discard, quoted ">", append only.
 		"find . -name '*.go' 2>/dev/null": false,
 		"cmd 2>&1":                        false,
+		"echo hi 2>&1":                    false,
+		"echo hi >&2":                     false,
+		"echo hi >&-":                     false,
+		"echo hi >&/dev/null":             false,
 		"echo 'a > b'":                    false,
 		`echo "1 > 2"`:                    false,
 		"echo x >> log":                   false,
@@ -224,11 +228,40 @@ func TestIsDestructiveRedirectStructure(t *testing.T) {
 		"cmd > file":                     true,
 		"cmd 2>err.log":                  true,
 		"echo hi > /etc/hosts":           true,
+		// ">& filename" redirects both streams and truncates the file in bash
+		// and zsh; only >&N, >&-, >&/dev/null are descriptor operations.
+		"echo hi >& notes.md":     true,
+		"echo hi &> notes.md":     true,
+		"echo hi > notes.md 2>&1": true,
+		"echo hi > notes.md":      true,
 	}
 	for cmd, want := range cases {
 		if got := IsDestructive(cmd); got != want {
 			t.Errorf("IsDestructive(%q) = %v, want %v", cmd, got, want)
 		}
+	}
+}
+
+func TestParseReplyAmpersandRedirectGate(t *testing.T) {
+	// A truncating >& file must flip Safe to false even when the model's tag
+	// says true (v0.4.0 classified every >& as descriptor duplication).
+	r, err := ParseReply("<cmd>echo hi >& notes.md</cmd><safe>true</safe><explain>write</explain>")
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if r.Command != "echo hi >& notes.md" {
+		t.Errorf("command = %q", r.Command)
+	}
+	if r.Safe {
+		t.Errorf("echo hi >& notes.md must be unsafe")
+	}
+	// Descriptor-dup controls stay safe at the reply level too.
+	r, err = ParseReply("<cmd>echo hi 2>&1</cmd><safe>true</safe><explain>dup</explain>")
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if !r.Safe {
+		t.Errorf("2>&1 descriptor duplication must stay safe")
 	}
 }
 
@@ -246,6 +279,69 @@ func TestIsDestructiveGitGlobalOptions(t *testing.T) {
 	for cmd, want := range cases {
 		if got := IsDestructive(cmd); got != want {
 			t.Errorf("IsDestructive(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+}
+
+func TestParseReplyUnclosedCmdTagPreservesInputRedirects(t *testing.T) {
+	// Only a tag-shaped tail ("<sa", "</cm") is a cut tag; a literal "<" from
+	// shell input redirection or a quoted comparison must survive (v0.4.0
+	// trimmed everything from any trailing "<", turning "sort < input.txt"
+	// into "sort").
+	cases := map[string]string{
+		"<cmd>sort < input.txt":           "sort < input.txt",
+		"<cmd>wc -l < data.txt":           "wc -l < data.txt",
+		"<cmd>echo 'a < b'":               "echo 'a < b'",
+		"<cmd>tar -xzf f.tgz -C /tmp <sa": "tar -xzf f.tgz -C /tmp",
+		"<cmd>sort < input.txt</cmd><safe>true</safe><explain>read</explain>": "sort < input.txt",
+	}
+	for raw, want := range cases {
+		r, err := ParseReply(raw)
+		if err != nil {
+			t.Errorf("ParseReply(%q): %v", raw, err)
+			continue
+		}
+		if r.Command != want {
+			t.Errorf("ParseReply(%q) command = %q, want %q", raw, r.Command, want)
+		}
+	}
+}
+
+func TestParseReplyFallbackSkipsProseLabels(t *testing.T) {
+	// A prose label/preamble line must not be returned as the command; the
+	// real command on the next line wins, and prose-only input errors
+	// (v0.4.0 returned "Here is the command:" with exit 0 and discarded a
+	// following "rm -rf").
+	cases := map[string]string{
+		"Here is the command:\nls -la":              "ls -la",
+		"Run the following command:\nrm -rf /tmp/x": "rm -rf /tmp/x",
+		"Here is the command\nls -la":               "ls -la",
+	}
+	for raw, want := range cases {
+		r, err := ParseReply(raw)
+		if err != nil {
+			t.Errorf("ParseReply(%q): %v", raw, err)
+			continue
+		}
+		if r.Command != want {
+			t.Errorf("ParseReply(%q) command = %q, want %q", raw, r.Command, want)
+		}
+	}
+	// The real command behind a prose label still reaches the destructive gate.
+	r, err := ParseReply("Run the following command:\nrm -rf /tmp/x")
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if r.Safe {
+		t.Errorf("rm -rf behind a prose label must stay unsafe")
+	}
+	// Prose-only replies are the honest parse error, not a command.
+	for _, raw := range []string{
+		"Here is the command you asked for:",
+		"Run the following command",
+	} {
+		if _, err := ParseReply(raw); err == nil {
+			t.Errorf("ParseReply(%q) must error on prose-only input", raw)
 		}
 	}
 }

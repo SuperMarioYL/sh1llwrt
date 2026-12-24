@@ -366,3 +366,37 @@ func TestInitDryRunPreviewsRealBlock(t *testing.T) {
 		t.Fatalf("dry-run must not show the stale v0.1 preview, got:\n%s", out)
 	}
 }
+
+// --- m20/m22: redirect gate and prose replies through the CLI ----------------
+
+func TestAskInsertGatesAmpersandRedirect(t *testing.T) {
+	// The model says safe=true on a truncating >& file; the local heuristic
+	// must still gate the --insert surface. EOF on stdin declines with no
+	// output (v0.4.0 emitted the command silently).
+	swapRunner(t, &fakeRunner{reply: "<cmd>echo hi >& notes.md</cmd><safe>true</safe><explain>write</explain>"})
+	resetAskFlags()
+	askFlags.mock = true
+	askFlags.insert = true
+	flush := captureStdout(t)
+	withStdin(t, "") // EOF: fail closed
+
+	if err := runAsk(newTestCmd(), []string{"write hi to notes.md"}); err == nil {
+		t.Fatal("a destructive >& redirect must be gated and decline on EOF")
+	}
+	if out := flush(); out != "" {
+		t.Fatalf("a declined redirect insert must print no command, got %q", out)
+	}
+}
+
+func TestAskProseReplyIsParseError(t *testing.T) {
+	// A prose-only reply is the clean parse error (main exits 1), not a
+	// command printed with exit 0 (v0.4.0 returned the prose line).
+	swapRunner(t, &fakeRunner{reply: "Here is the command you asked for:"})
+	resetAskFlags()
+	askFlags.mock = true
+
+	err := runAsk(newTestCmd(), []string{"list files"})
+	if err == nil || !strings.Contains(err.Error(), "parse reply") {
+		t.Fatalf("expected the parse-reply error for prose-only output, got %v", err)
+	}
+}

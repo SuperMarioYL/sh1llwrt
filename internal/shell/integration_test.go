@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/SuperMarioYL/sh1llwrt/internal/prompt"
 )
 
 func TestJSONIntegratorRoundTrip(t *testing.T) {
@@ -91,5 +93,31 @@ func TestInlineIntegratorDestructiveDeclinesClosed(t *testing.T) {
 	}
 	if out2.Len() != 0 {
 		t.Fatalf("declined insert must write no command, got %q", out2.String())
+	}
+}
+
+func TestInlineIntegratorGatesAmpersandRedirect(t *testing.T) {
+	// "echo hi >& notes.md" truncates notes.md in bash and zsh. Even when the
+	// model tags it safe, ParseReply must mark it unsafe and the insert gate
+	// must decline on EOF with no command emitted (v0.4.0 treated >& as
+	// descriptor duplication and printed the command silently).
+	r, err := prompt.ParseReply("<cmd>echo hi >& notes.md</cmd><safe>true</safe><explain>write</explain>")
+	if err != nil {
+		t.Fatalf("ParseReply: %v", err)
+	}
+	var out, errb bytes.Buffer
+	err = (&InlineIntegrator{W: &out, Err: &errb, R: strings.NewReader("")}).Insert(AskView{
+		Command: r.Command,
+		Safe:    r.Safe,
+		Explain: r.Explain,
+	})
+	if err == nil {
+		t.Fatal("a destructive >& redirect must be gated even when the model says safe")
+	}
+	if out.Len() != 0 {
+		t.Fatalf("declined insert must write no command, got %q", out.String())
+	}
+	if !strings.Contains(errb.String(), "proceed? [y/N]") {
+		t.Fatalf("confirm prompt must be shown on stderr, got %q", errb.String())
 	}
 }
