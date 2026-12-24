@@ -14,8 +14,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/adrg/xdg"
 )
@@ -23,6 +25,14 @@ import (
 // ModelFilename is the canonical cached filename. The OP-class model is
 // Qwen2.5-Coder-1.5B-Instruct, Q4_K_M, ~941MB.
 const ModelFilename = "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"
+
+// downloadTempPrefix names in-flight downloads in RootDir. Partial files left
+// behind by a killed process are reclaimed once they are older than
+// staleDownloadAge so a concurrent live download is not disturbed.
+const (
+	downloadTempPrefix = ".gguf.download-"
+	staleDownloadAge   = 24 * time.Hour
+)
 
 // DefaultModelURL is the canonical download. Override with SH1LLWRT_MODEL_URL.
 const DefaultModelURL = "https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"
@@ -83,6 +93,7 @@ func (c *Cache) Ensure(ctx context.Context, log func(format string, args ...any)
 	if err := os.MkdirAll(c.RootDir, 0o755); err != nil {
 		return "", fmt.Errorf("create cache dir: %w", err)
 	}
+	c.sweepStaleDownloads(log)
 	dst := c.Path()
 
 	// Warm path: file exists. If a sha is configured, verify; mismatch →
@@ -104,7 +115,12 @@ func (c *Cache) Ensure(ctx context.Context, log func(format string, args ...any)
 	}
 
 	// Cold path: download to a temp file in the same dir, verify, rename.
-	tmp, err := os.CreateTemp(c.RootDir, ".gguf.download-*")
+	// Interrupts cancel the download through its error path so the deferred
+	// remove runs instead of leaking a partial file.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
+
+	tmp, err := os.CreateTemp(c.RootDir, downloadTempPrefix+"*")
 	if err != nil {
 		return "", fmt.Errorf("create temp download: %w", err)
 	}
@@ -138,6 +154,33 @@ func (c *Cache) Ensure(ctx context.Context, log func(format string, args ...any)
 	}
 	log("model cached at %s", dst)
 	return dst, nil
+}
+
+func (c *Cache) sweepStaleDownloads(log func(string, ...any)) {
+	entries, err := os.ReadDir(c.RootDir)
+	if err != nil {
+		log("sweep stale downloads: %v", err)
+		return
+	}
+	cutoff := time.Now().Add(-staleDownloadAge)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), downloadTempPrefix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if info.ModTime().After(cutoff) {
+			continue
+		}
+		p := filepath.Join(c.RootDir, entry.Name())
+		if err := os.Remove(p); err != nil {
+			log("remove stale partial download %s: %v", p, err)
+			continue
+		}
+		log("removed stale partial download: %s", p)
+	}
 }
 
 func (c *Cache) download(ctx context.Context, dst io.Writer) error {
