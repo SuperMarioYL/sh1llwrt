@@ -63,10 +63,16 @@ func rcPathFor(shell string) (string, error) {
 // any system whose rc directory had no 1-char files. Alias resolution
 // happens before pathname expansion, and noglob keeps glob characters in the
 // typed sentence literal so the model sees the names the user typed.
+//
+// Both invocations pass --shell zsh explicitly so an `init --shell zsh`
+// override keeps the prompt zsh-scoped even when $SHELL points elsewhere.
+// The Ctrl-Space widget redirects stdin from /dev/tty: ZLE connects a widget's
+// command substitution to /dev/null, so without the redirect the destructive
+// y/N gate would read EOF and decline instantly instead of waiting.
 const FunctionBlockZsh = `# sh1llwrt: the offline in-shell command generator. See https://github.com/SuperMarioYL/sh1llwrt
 sh1llwrt_ask() {
   local out
-  if out=$(sh1llwrt ask --insert "$*"); then
+  if out=$(sh1llwrt ask --insert --shell zsh "$*"); then
     print -z -- "$out"
   fi
 }
@@ -75,7 +81,7 @@ alias '?'='noglob sh1llwrt_ask'
 # Ctrl-Space: rewrite the current line through the model.
 _sh1llwrt_widget() {
   local out
-  if out=$(sh1llwrt ask --insert "$BUFFER"); then
+  if out=$(sh1llwrt ask --insert --shell zsh "$BUFFER" </dev/tty); then
     LBUFFER="$out"
     RBUFFER=""
   fi
@@ -88,24 +94,31 @@ bindkey '^@' _sh1llwrt_widget
 // FunctionBlockBash is the block wired into ~/.bashrc. A plain bash function
 // cannot edit the readline edit buffer (READLINE_LINE is only writable inside
 // a bind -x widget), so `?` prints the command for copy and the Ctrl-Space
-// widget does the insertion. bind -x itself needs an active readline, hence
-// the interactive guard.
+// widget does the insertion. bind -x itself needs an active readline and
+// READLINE_LINE only exists from bash 4 onward; stock macOS ships bash 3.2,
+// where the widget would run `ask --insert ""` and never rewrite the line. On
+// bash < 4 the block prints a notice and leaves Ctrl-Space unbound so `?`
+// still works.
 const FunctionBlockBash = `# sh1llwrt: the offline in-shell command generator. See https://github.com/SuperMarioYL/sh1llwrt
 sh1llwrt_ask() {
-  sh1llwrt ask "$@"
+  sh1llwrt ask --shell bash "$@"
 }
 # ?-prefix: type a sentence, get the command printed for copy. The quoted
 # alias name matters: a bare ? would glob-expand to any 1-char filename.
 alias '?'='sh1llwrt_ask'
-# Ctrl-Space: rewrite the current line through the model.
-_sh1llwrt_widget() {
-  local out
-  if out=$(sh1llwrt ask --insert "$READLINE_LINE"); then
-    READLINE_LINE="$out"
+# Ctrl-Space: rewrite the current line through the model (bash 4+ only).
+if (( BASH_VERSINFO[0] >= 4 )); then
+  _sh1llwrt_widget() {
+    local out
+    if out=$(sh1llwrt ask --insert --shell bash "$READLINE_LINE"); then
+      READLINE_LINE="$out"
+    fi
+  }
+  if [[ $- == *i* ]]; then
+    bind -x '"\C-@": _sh1llwrt_widget'
   fi
-}
-if [[ $- == *i* ]]; then
-  bind -x '"\C-@": _sh1llwrt_widget'
+else
+  printf '%s\n' 'sh1llwrt: Ctrl-Space line rewrite requires bash 4+; ? still prints the command for copy' >&2
 fi
 
 # end of sh1llwrt block`
@@ -122,8 +135,18 @@ func FunctionBlock(shell string) string {
 // marker lines bracket the block so Install is idempotent: re-running
 // `sh1llwrt init` replaces the block instead of appending a second copy.
 const (
-	markerStart = "# >>> sh1llwrt block >>>"
-	markerEnd   = "# <<< sh1llwrt block <<<"
+	markerStart   = "# >>> sh1llwrt block >>>"
+	markerEnd     = "# <<< sh1llwrt block <<<"
+	rcTempPrefix  = ".sh1llwrt-rc-"
+	rcNewFileMode = 0o644
+)
+
+// The atomic rc write goes through these two filesystem operations so tests
+// can simulate a failed fsync or rename and prove the original rc survives
+// byte-for-byte with no temp file left behind.
+var (
+	syncRCFile   = func(f *os.File) error { return f.Sync() }
+	renameRCFile = os.Rename
 )
 
 // blockFor returns the bracketed block to splice into an rc file.
@@ -135,6 +158,13 @@ func blockFor(shell string) string {
 // creating it if needed. shellOverride, when non-empty, must be "zsh" or
 // "bash" (see ResolveShell). It is idempotent: an existing block is replaced
 // in place rather than duplicated. Returns the rc path written.
+//
+// Only a missing rc is treated as empty. Any other read error (a write-only
+// rc, ACL or I/O error) is returned without touching the file: the old code
+// collapsed every error into "absent" and os.WriteFile then truncated the
+// user's config. The replacement is written to a temp file in the rc's own
+// directory, fsynced, chmodded to the existing mode, then renamed over the
+// target (through any symlink, so the symlink itself is preserved).
 func Install(shellOverride string) (string, error) {
 	shellName, err := ResolveShell(shellOverride)
 	if err != nil {
@@ -146,15 +176,65 @@ func Install(shellOverride string) (string, error) {
 	}
 
 	existing := []byte{}
+	target := rcPath
+	mode := os.FileMode(rcNewFileMode)
 	if b, err := os.ReadFile(rcPath); err == nil {
 		existing = b
+		if resolved, err := filepath.EvalSymlinks(rcPath); err == nil {
+			target = resolved
+		}
+		if fi, err := os.Stat(target); err == nil {
+			mode = fi.Mode().Perm()
+		}
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("read shell rc %s: %w", rcPath, err)
 	}
 
 	updated := spliceBlock(string(existing), blockFor(shellName))
-	if err := os.WriteFile(rcPath, []byte(updated), 0o644); err != nil {
-		return "", err
+	if err := writeFileAtomic(target, []byte(updated), mode); err != nil {
+		return "", fmt.Errorf("write shell rc %s: %w", rcPath, err)
 	}
 	return rcPath, nil
+}
+
+// writeFileAtomic replaces path with data without ever truncating an existing
+// file: the bytes go to a sibling temp file, are flushed to disk, get the
+// captured mode, and only then rename over path. On any failure the temp file
+// is removed and path is untouched.
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, rcTempPrefix+"*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := syncRCFile(tmp); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := renameRCFile(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // spliceBlock replaces an existing marker-delimited block, or appends one.

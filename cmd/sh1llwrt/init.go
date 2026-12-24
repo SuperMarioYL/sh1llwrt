@@ -47,7 +47,11 @@ var initCmd = &cobra.Command{
 		}
 		fmt.Printf("sh1llwrt: wrote block to %s\n", path)
 		fmt.Println("sh1llwrt: restart your shell, then: ? extract foo.tar.gz to /tmp")
-		fmt.Println("sh1llwrt: Ctrl-Space rewrites the current line; destructive commands ask y/N")
+		if shellName == "bash" {
+			fmt.Println("sh1llwrt: on bash 4+, Ctrl-Space rewrites the current line (older bash prints a notice and ? prints for copy); destructive commands ask y/N")
+		} else {
+			fmt.Println("sh1llwrt: Ctrl-Space rewrites the current line; destructive commands ask y/N")
+		}
 		// Exit cleanly.
 		_ = os.Stdout.Sync()
 		return nil

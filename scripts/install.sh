@@ -53,14 +53,34 @@ fetch() {
 # Release asset naming from .goreleaser.yaml: sh1llwrt_<version>_<os>_<arch>.tar.gz
 api_url="https://api.github.com/repos/${OWNER}/${REPO}/releases/latest"
 dl_url=""
+tmpdir=""
+cleanup() { if [ -n "$tmpdir" ]; then rm -rf "$tmpdir"; fi; }
+trap cleanup EXIT
 if [ -n "$DOWNLOADER" ]; then
-  dl_url="$(fetch "$api_url" - 2>/dev/null | grep -oE "browser_download_url.*${os}_${arch}\.tar\.gz" | head -1 | sed 's/.*browser_download_url": *"//; s/"$//')" || dl_url=""
+  tmpdir="$(mktemp -d)"
+  probe_body="${tmpdir}/release.json"
+  probe_err="${tmpdir}/release.err"
+  # A downloader failure (rate limit, DNS, proxy) is an upstream error, not a
+  # missing release asset: keep the status separate from the asset match so a
+  # failed probe never reports "no release binary" or runs go install.
+  if fetch "$api_url" - >"$probe_body" 2>"$probe_err"; then
+    probe_json="$(cat "$probe_body")"
+    dl_url="$(printf '%s\n' "$probe_json" | grep -oE "browser_download_url.*${os}_${arch}\.tar\.gz" | head -1 | sed 's/.*browser_download_url": *"//; s/"$//')" || dl_url=""
+  else
+    err "failed to query the latest release at ${api_url}"
+    if [ -s "$probe_err" ]; then
+      probe_msg="$(cat "$probe_err")"
+      err "downloader error: ${probe_msg}"
+    else
+      err "downloader error: ${DOWNLOADER} exited non-zero with no output"
+    fi
+    err "upstream/network failure — no install was attempted"
+    exit 1
+  fi
 fi
 
 if [ -n "$dl_url" ] && [ "$dl_url" != "null" ]; then
   note "downloading $dl_url"
-  tmpdir="$(mktemp -d)"
-  trap 'rm -rf "$tmpdir"' EXIT
   ( cd "$tmpdir" \
     && fetch "$dl_url" sh1llwrt.tar.gz \
     && tar -xzf sh1llwrt.tar.gz \
