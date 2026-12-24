@@ -46,7 +46,7 @@ Type "./sh1llwrt init --dry-run"
 Enter
 Sleep 700ms
 
-Type "# m2: --insert prints the command only (the shell function puts it at your cursor)"
+Type "# --insert prints the command only (the shell function puts it at your cursor)"
 Enter
 Sleep 200ms
 Type "echo y | ./sh1llwrt ask --mock --insert 'extract foo.tar.gz to /tmp'"

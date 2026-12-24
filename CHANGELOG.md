@@ -1,11 +1,29 @@
 # Changelog
 
+## [0.5.0] — 2026-12-25
+
+### Fixed
+
+- **The zsh Ctrl-Space widget waits for destructive confirmation.** Under ZLE the widget's stdin is `/dev/null`, so `ask --insert` read EOF, declined immediately, and left the destructive line unrewritten — a `y` typed next was appended to the original command. The widget reads the `y/N` answer from `/dev/tty`, so the prompt blocks, consumes the answer, and rewrites the line. Scripted `ask --insert` with EOF still declines with no output.
+- **Installed shell blocks pass their own shell.** All four `sh1llwrt ask` invocations in the zsh and bash blocks now pass `--shell zsh` or `--shell bash`, so `init --shell` overrides and nested shells prompt for the wired shell instead of the inherited `$SHELL`. Direct `sh1llwrt ask` without `--shell` still detects `$SHELL`.
+- **The bash Ctrl-Space widget is guarded on bash 4+.** Stock macOS `/bin/bash` 3.2 has no `READLINE_LINE`; the block now skips binding Ctrl-Space there, prints a one-line notice, and keeps `?` printing for copy. `init`'s bash success message says the same.
+- **`init` refuses to destroy an unreadable rc and writes atomically.** Only a missing file counts as empty; any other read error fails naming the path without writing. Updates resolve symlinks, preserve the file mode, write a sibling temp file, fsync, and rename over the target, so an interrupted write leaves the previous config intact.
+- **Interrupted model downloads are cleaned up.** Ctrl-C during the one-time GGUF fetch now cancels through the error path so the partial `.gguf.download-*` temp is removed, and `Ensure` sweeps stale partial downloads older than 24 hours at startup while leaving a live concurrent download untouched.
+- **`>& filename` is gated as a truncating redirect.** Only `>&N`, `>&-`, and `>&/dev/null` are descriptor operations; `echo hi >& notes.md` now sets `safe=false` and prompts before insertion.
+- **Truncated-reply recovery preserves `<` in commands.** Only a tag-shaped tail (`<sa`, `</cm`) is trimmed from an unclosed `<cmd>` line, so `sort < input.txt` and quoted comparisons survive.
+- **Tagless fallbacks reject prose.** Preamble lines whose first word is not a command or executable path (for example `Here is the command: ls -la` or `Use ls -la`) and prose-only replies now return the parse error instead of emitting prose as an exit-0 command; the real command behind a prose label still wins.
+- **A failed GitHub release probe is reported as such.** `scripts/install.sh` prints the probe URL and downloader error and exits non-zero instead of claiming there is no release asset or running `go install`; the no-release fallback remains for a successful probe with no matching asset.
+
+### Housekeeping
+
+- Version surfaces bumped to 0.5.0 (`VERSION`, the `main.version` dev constant, `web/site.json` meta.content_version), a changelog section added, and `docs/demo-results.json` re-recorded from a real v0.5.0 mock run. Both READMEs state the bash 4+ caveat for the Ctrl-Space widget.
+
 ## [0.4.0] — 2026-11-21
 
 ### Fixed
 
 - **A reply cut off before `</cmd>` no longer discards the command.** The 96-token generation cap routinely stops mid-line; the parser only accepted a closed `<cmd>…</cmd>` pair, then skipped the truncated command's own `<cmd>`-prefixed line, so `ask` exited with "no command found" and the zsh `?` alias inserted nothing. `ParseReply` now recovers the text after `<cmd>` on that line, strips a partially emitted tag, and keeps the command (safe stays false because no `<safe>` tag arrived).
-- **The destructive gate reads redirects structurally.** The old test was `strings.Contains(s, ">") && !strings.Contains(s, ">>")`: `find . -name '*.go' 2>/dev/null` and `echo 'a > b'` prompted `proceed? [y/N]`, while `echo hi >> log && echo x > cfg` was ungated because one `>>` vetoed the whole command. Redirects are now scanned outside quotes: append (`>>`), descriptor dup (`>&`) and `/dev/null` targets are safe, and any truncating `>` gates.
+- **The destructive gate reads redirects structurally.** The old test was `strings.Contains(s, ">") && !strings.Contains(s, ">>")`: `find . -name '*.go' 2>/dev/null` and `echo 'a > b'` prompted `proceed? [y/N]`, while `echo hi >> log && echo x > cfg` was ungated because one `>>` vetoed the whole command. Redirects are now scanned outside quotes: append (`>>`), descriptor dup (`>&`, narrowed to `>&N`, `>&-`, and `>&/dev/null` in 0.5.0) and `/dev/null` targets are safe, and any truncating `>` gates.
 - **git push/reset/clean are caught behind global options.** `git -C repo clean -fd` and `git --no-pager reset --hard` used to be classified safe because the rule required the verb to be the token immediately after `git`. The subcommand is now found anywhere in the git segment, so the local gate agrees with the prompt's own unsafe list.
 - **The installer uses the downloader it detected.** On a host with wget but no curl, `scripts/install.sh` resolved the release URL through wget and then ran `curl`, exiting 127 with "curl: command not found" after printing "downloading …". One downloader is now chosen for both requests, and the documented `go install` fallback runs when neither exists.
 

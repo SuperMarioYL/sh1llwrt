@@ -11,7 +11,7 @@
   "meta": {
     "visual_style": "neon-particle",
     "demo_source": "docs/demo-results.json",
-    "content_version": "0.4.0"
+    "content_version": "0.5.0"
   },
   "hero": {
     "headline": {
@@ -208,8 +208,8 @@
           "zh": "配置"
         },
         "body": {
-          "en": "SH1LLWRT_CACHE_DIR chooses the GGUF cache; SH1LLWRT_MODEL_URL and SH1LLWRT_MODEL_SHA256 select its source and expected digest; SH1LLWRT_LLAMA_CLI selects the executable. --threads, --max-tokens (96 by default) and --temperature control generation. --glob supplies named files rather than reading arbitrary file content. init writes shell integration; the quickstart demo does not modify shell configuration.",
-          "zh": "SH1LLWRT_CACHE_DIR 选择 GGUF 缓存；SH1LLWRT_MODEL_URL 与 SH1LLWRT_MODEL_SHA256 指定来源和期望摘要；SH1LLWRT_LLAMA_CLI 指定可执行文件。--threads、--max-tokens（默认 96）与 --temperature 控制生成。--glob 提供文件名，不任意读取文件内容。init 会写 Shell 集成；快速上手示例不修改 Shell 配置。"
+          "en": "SH1LLWRT_CACHE_DIR chooses the GGUF cache; SH1LLWRT_MODEL_URL and SH1LLWRT_MODEL_SHA256 select its source and expected digest; SH1LLWRT_LLAMA_CLI selects the executable. --threads, --max-tokens (96 by default) and --temperature control generation. --glob supplies named files rather than reading arbitrary file content. init writes shell integration (`?` plus Ctrl-Space in zsh and bash 4+; stock bash 3.2 prints a notice and keeps `?` for copy); the quickstart demo does not modify shell configuration.",
+          "zh": "SH1LLWRT_CACHE_DIR 选择 GGUF 缓存；SH1LLWRT_MODEL_URL 与 SH1LLWRT_MODEL_SHA256 指定来源和期望摘要；SH1LLWRT_LLAMA_CLI 指定可执行文件。--threads、--max-tokens（默认 96）与 --temperature 控制生成。--glob 提供文件名，不任意读取文件内容。init 会写 Shell 集成（zsh 与 bash 4+ 支持 `?` 与 Ctrl-Space；自带 bash 3.2 会打印提示，`?` 仍供复制）；快速上手示例不修改 Shell 配置。"
         }
       },
       {

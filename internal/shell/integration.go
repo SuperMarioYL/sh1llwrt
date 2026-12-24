@@ -81,9 +81,9 @@ func (j *JSONIntegrator) Insert(v AskView) error {
 	return err
 }
 
-// InlineIntegrator is the m2 insert surface: it prints ONLY the command so the
-// shell function can capture it with $(...) and place it at the cursor. A
-// destructive reply gates on an explicit y/N read from R (default stdin) —
+// InlineIntegrator is the cursor-insert surface: it prints ONLY the command
+// so the shell function can capture it with $(...) and place it at the cursor.
+// A destructive reply gates on an explicit y/N read from R (default stdin) —
 // anything other than y/Y, including EOF, declines with no output: the insert
 // path fails closed. The prompt goes to Err (default stderr) so it stays
 // visible even while stdout is being captured by the calling shell function.

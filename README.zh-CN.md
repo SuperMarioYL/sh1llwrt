@@ -76,14 +76,14 @@ python3 examples/presentation_demo.py
   <img src="./assets/presentation/process-light.svg" width="960" alt="Process diagram">
 </picture>
 
-The fixture returns a tar extraction proposal marked false and a pod-listing proposal marked true; neither command runs.
+该示例返回一条标记为 false 的 tar 解压建议和一条标记为 true 的 Pod 列表建议；两条命令都不会执行。
 
 ```text
 {"command":"tar -xzf foo.tar.gz -C /tmp","safe":false,"explain":"extract gzipped tarball into /tmp"}
 {"command":"kubectl get pods -n kube-system","safe":true,"explain":"read-only pod listing"}
 ```
 
-完整命令与输出保存在 [docs/demo-results.json](./docs/demo-results.json). 输入和复现代码均随仓提供。
+完整命令与输出保存在 [docs/demo-results.json](./docs/demo-results.json)。输入与复现代码均随仓提供。
 
 ![已有终端录制](./assets/demo.gif)
 
@@ -105,13 +105,14 @@ go run ./cmd/sh1llwrt ask --shell bash --cwd "$PWD" --glob clip.mov "convert cli
 go run ./cmd/sh1llwrt init
 # zsh: ? extract foo.tar.gz to /tmp   -> 命令直接落在光标处
 #      Ctrl-Space 让模型重写当前行
-# bash: ? 打印命令供复制；Ctrl-Space 重写当前行
+# bash: ? 打印命令供复制；bash 4+ 上 Ctrl-Space 重写当前行
+#      （macOS 自带的 /bin/bash 3.2 会打印提示，不绑定 Ctrl-Space）
 # 破坏性命令会先询问 proceed? [y/N]；除 y 以外的回答（含 EOF）一律拒绝插入。
 ```
 
 ## 配置
 
-SH1LLWRT_CACHE_DIR 选择 GGUF 缓存；SH1LLWRT_MODEL_URL 与 SH1LLWRT_MODEL_SHA256 指定来源和期望摘要；SH1LLWRT_LLAMA_CLI 指定可执行文件。--threads、--max-tokens（默认 96）与 --temperature 控制生成。--glob 提供文件名，不任意读取文件内容。init 写入 Shell 集成块（`?` 前缀 + Ctrl-Space 快捷键，zsh 与 bash）；快速上手示例不修改 Shell 配置。
+SH1LLWRT_CACHE_DIR 选择 GGUF 缓存；SH1LLWRT_MODEL_URL 与 SH1LLWRT_MODEL_SHA256 指定来源和期望摘要；SH1LLWRT_LLAMA_CLI 指定可执行文件。--threads、--max-tokens（默认 96）与 --temperature 控制生成。--glob 提供文件名，不任意读取文件内容。init 写入 Shell 集成块（`?` 前缀 + Ctrl-Space 快捷键，zsh 与 bash），校验 --shell，zsh 下遵循 $ZDOTDIR，原子更新标记块，并在 $SHELL 不是 zsh 或 bash 时打印提示；快速上手示例不修改 Shell 配置。
 
 ## 集成与职责分工
 
@@ -132,13 +133,14 @@ SH1LLWRT_CACHE_DIR 选择 GGUF 缓存；SH1LLWRT_MODEL_URL 与 SH1LLWRT_MODEL_SH
 | Text / JSON | Command proposals |
 | Mock backend | No-model examples |
 
-## 限制与后续方向
+## 限制与路线图
 
 - 记录的建议来自关键词 mock 响应，不衡量模型质量、热缓存延迟或硬件性能。
 - safe 字段以模型自身的分类为起点，本地动词与重定向启发式只会让它更严格、绝不会更宽松；它仍是启发式判断而非保证。CLI 只打印或插入建议，绝不执行；--insert 在破坏性命令到达光标前先问 y/N。
+- 无标签回复按保守规则解析：跳过说明标签与说明行，真实命令行仍会胜出；没有可解析命令时返回解析错误，而不是把说明文字当作命令。
 - 真实推理需要单独安装 llama.cpp CLI 和 GGUF。内置期望 SHA256 为空，须配置 SH1LLWRT_MODEL_SHA256 才会进行摘要核验。
 
-打包推理运行时与有代表性的命令质量基准仍是后续方向。光标插入已于 v0.2.0 发布（zsh `?` 经 print -z 插入；Ctrl-Space 在 zsh 与 bash 中重写当前行）。
+打包推理运行时与有代表性的命令质量基准仍是后续方向。光标插入已于 v0.2.0 发布（zsh `?` 经 print -z 插入；Ctrl-Space 在 zsh 与 bash 4+ 中重写当前行；macOS 自带的 bash 3.2 会打印提示，`?` 仍只打印供复制）。v0.5.0 加固了 Shell 接入：组件内的破坏性确认从终端读取，安装的 Shell 块传入自身 Shell，被中断的模型下载会清理残留文件。
 
 ## 许可与贡献
 

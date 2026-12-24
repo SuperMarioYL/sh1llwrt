@@ -12,9 +12,9 @@ import (
 func TestMockRunnerCanonicalIntents(t *testing.T) {
 	cases := map[string]string{
 		"Request: extract the gzipped tarball foo.tar.gz into /tmp\nShell: bash\n": "tar -xzf foo.tar.gz -C /tmp",
-		"Request: resize cat.png to 200x200\nShell: zsh\n":                          "magick cat.png -resize 200x200 cat_small.png",
-		"Request: list the running pods in kube-system\n":                           "kubectl get pods -n kube-system",
-		"Request: mirror src/ to dest/ over ssh\n":                                   "rsync -a --delete src/ dest/",
+		"Request: resize cat.png to 200x200\nShell: zsh\n":                         "magick cat.png -resize 200x200 cat_small.png",
+		"Request: list the running pods in kube-system\n":                          "kubectl get pods -n kube-system",
+		"Request: mirror src/ to dest/ over ssh\n":                                 "rsync -a --delete src/ dest/",
 	}
 	r := &MockRunner{}
 	for prompt, wantCmd := range cases {
@@ -49,9 +49,9 @@ printf '<cmd>tar -xzf foo.tar.gz -C /tmp</cmd><safe>false</safe><explain>x</expl
 `)
 	r := &CLIRunner{
 		Options: Options{
-			ModelPath:  "/models/q.gguf",
-			Threads:    4,
-			MaxTokens:  32,
+			ModelPath:   "/models/q.gguf",
+			Threads:     4,
+			MaxTokens:   32,
 			Temperature: 0,
 		},
 		Binary: fake,

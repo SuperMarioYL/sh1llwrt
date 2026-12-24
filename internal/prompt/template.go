@@ -148,8 +148,9 @@ func IsDestructive(cmd string) bool {
 		return false
 	}
 	// Shell redirects that truncate/overwrite. Structural, not a substring
-	// test: ">>" (append), ">&" (descriptor dup), quoted text, and /dev/null
-	// targets do not truncate, and one ">>" must not excuse a real "> file".
+	// test: ">>" (append), descriptor duplication (">&N", ">&-", ">&/dev/null"),
+	// quoted text, and /dev/null targets do not truncate, and one ">>" must not
+	// excuse a real "> file".
 	if hasTruncatingRedirect(s) {
 		return true
 	}
@@ -417,25 +418,12 @@ func looksLikePath(token string) bool {
 	return strings.Contains(token, "/") || strings.HasPrefix(token, ".") || strings.HasPrefix(token, "~")
 }
 
-// hasShellSignal reports whether the arguments carry shell syntax: a path
-// separator, quote, redirect, shell operator, or a -flag. Plain English prose
-// ("Run the following command") has none of these.
-func hasShellSignal(rest string) bool {
-	if strings.ContainsAny(rest, "/'\"<>|&;`") || strings.Contains(rest, "$(") {
-		return true
-	}
-	for _, tok := range strings.Fields(rest) {
-		if len(tok) > 1 && tok[0] == '-' {
-			return true
-		}
-	}
-	return false
-}
-
-// isBareCommand reports whether a single line reads as a shell command: a
-// command-word first token and, when more words follow, a shell-like signal
-// (known command word, executable path, or shell syntax). Prose labels ending
-// in ":" are never commands.
+// isBareCommand reports whether a single line reads as a shell command. A
+// single word only needs to look like a command word. With arguments, the
+// first token must be a known command or an executable path; an unknown first
+// word counts only when the next token is a flag ("my-tool --dry-run").
+// Prose labels ending in ":" and prose with embedded shell syntax ("Here is
+// the command: ls -la", "Use `ls -la`") are not commands.
 func isBareCommand(s string) bool {
 	s = strings.TrimSpace(s)
 	if s == "" || strings.HasSuffix(s, ":") || !firstTokenIsCommandWord(s) {
@@ -445,7 +433,11 @@ func isBareCommand(s string) bool {
 	if rest == "" {
 		return true
 	}
-	return knownCommands[first] || looksLikePath(first) || hasShellSignal(rest)
+	if knownCommands[first] || looksLikePath(first) {
+		return true
+	}
+	next, _ := splitFirstToken(rest)
+	return len(next) > 1 && next[0] == '-'
 }
 
 // isCommandLike reports whether a line from the tagless fallback scans as a

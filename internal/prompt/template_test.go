@@ -345,3 +345,25 @@ func TestParseReplyFallbackSkipsProseLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestParseReplyFallbackRejectsProseWithShellSyntax(t *testing.T) {
+	// A first word that is not a command or path cannot vouch for a line just
+	// because the arguments contain shell syntax (flags, backticks, paths).
+	for _, raw := range []string{
+		"Here is the command: ls -la",
+		"Use `ls -la`",
+		"Run `rm -rf /tmp/x`",
+	} {
+		if r, err := ParseReply(raw); err == nil {
+			t.Errorf("ParseReply(%q) = %+v, want prose rejection error", raw, r)
+		}
+	}
+	// An unknown executable followed by a flag is still a credible command.
+	r, err := ParseReply("my-tool --dry-run")
+	if err != nil {
+		t.Fatalf("ParseReply unknown tool: %v", err)
+	}
+	if r.Command != "my-tool --dry-run" {
+		t.Errorf("command = %q, want my-tool --dry-run", r.Command)
+	}
+}

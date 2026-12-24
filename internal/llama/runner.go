@@ -1,9 +1,9 @@
 // Package llama runs the cached GGUF through llama.cpp and returns the model's
 // raw text reply.
 //
-// Two runners ship in m1:
+// Two runners ship:
 //
-//   - CLIRunner: the production m1 path. It exec's the llama.cpp `llama-cli`
+//   - CLIRunner: the production path. It exec's the llama.cpp `llama-cli`
 //     binary (which IS llama.cpp), loading the cached GGUF with CPU threads +
 //     Metal. This makes the repo runnable out of the box on any machine that
 //     has llama.cpp installed, fully offline after the one-time GGUF download.
@@ -12,11 +12,8 @@
 //     rendered demo gif (SH1LLWRT_MOCK=1), so the 941MB model is not required
 //     to exercise the prompt→parse→insert flow.
 //
-// The CGO in-process path (a single static binary with llama.cpp vendored
-// in-process, CPU threads + Metal) is the m3 deliverable and is intentionally
-// absent from this m1 build; when m3 lands it will live in this package behind
-// the `llama` build tag, sharing the Runner interface so callers do not
-// change. The default build is pure Go with no C++ dependency.
+// Inference shells out to llama-cli; packaging a CGO llama.cpp runtime inside
+// the binary remains future work (see README limits).
 package llama
 
 import (
@@ -133,7 +130,7 @@ func (r *CLIRunner) resolveBinary() (string, error) {
 			return p, nil
 		}
 	}
-	return "", errors.New("llama-cli not found in PATH — install llama.cpp or set SH1LLWRT_LLAMA_CLI (m3 will vendor it in-process)")
+	return "", errors.New("llama-cli not found in PATH — install llama.cpp or set SH1LLWRT_LLAMA_CLI")
 }
 
 // MockRunner is a deterministic stand-in for tests and the demo gif. It

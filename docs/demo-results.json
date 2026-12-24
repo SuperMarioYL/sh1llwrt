@@ -1,6 +1,14 @@
 {
   "schema": 1,
-  "source_revision": "6a9f881568b989f5aac93fe32f3471d89ab0c571",
+  "version": "0.5.0",
+  "recorded_at": "2026-12-25",
+  "environment": {
+    "os": "darwin/arm64",
+    "go": "go1.24.1 darwin/arm64",
+    "python": "3.14.4"
+  },
+  "source_revision": "fef12ec5d2b8ec2642bb584f62ae4f1c959be202",
+  "source_note": "v0.5.0 base; recorded from the polish working tree",
   "scope": "Deterministic mock command proposals through the real prompt/parser/JSON path; no model download, inference process or proposed shell command is executed.",
   "steps": [
     {
@@ -9,5 +17,11 @@
       "command": "python3 examples/presentation_demo.py",
       "output": "{\"command\":\"tar -xzf foo.tar.gz -C /tmp\",\"safe\":false,\"explain\":\"extract gzipped tarball into /tmp\"}\n{\"command\":\"kubectl get pods -n kube-system\",\"safe\":true,\"explain\":\"read-only pod listing\"}"
     }
-  ]
+  ],
+  "verification": {
+    "version_command": "go run ./cmd/sh1llwrt --version",
+    "version_output": "sh1llwrt version 0.5.0-dev",
+    "test_command": "go test -count=1 ./...",
+    "test_result": "all five packages pass (cmd/sh1llwrt, internal/llama, internal/model, internal/prompt, internal/shell)"
+  }
 }
